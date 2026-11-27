@@ -1,0 +1,21 @@
+# Qt 构建产物
+build*/
+debug/
+release/
+*.o
+*.obj
+*.exe
+*.dll
+Makefile
+Makefile.*
+.qmake.stash
+moc_*
+qrc_*
+ui_*
+*.user
+
+# 运行时生成的数据（不要提交）
+data/
+backup_*/
+export_*.csv
+import_*.csv
