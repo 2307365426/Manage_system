@@ -80,6 +80,15 @@ public:
     bool setRole(const QString& username, Role role);   // 对应“权限管控”
     const std::vector<Account>& accounts() const { return m_accounts; }
 
+    // ---- 批量操作（超级管理员“全局账号管理”用）----
+    // 返回实际处理成功的数量；用户名重复 / 为空的项跳过
+    int addAccounts(const std::vector<Account>& list);
+    int removeAccounts(const QStringList& usernames);
+    int setEnabledBatch(const QStringList& usernames, bool enabled);
+    int resetPasswords(const QStringList& usernames, const QString& newPassword);
+    int resetAllPasswords(const QString& newPassword);   // 所有用户统一重置
+    void saveAccountsNow();                              // 批量改完统一写盘
+
     // ==================== 日志 ====================
     void log(const QString& user, const QString& action);   // 追加并写盘
     const std::vector<LogRecord>& logs() const { return m_logs; }

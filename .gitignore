@@ -1,4 +1,4 @@
-# Qt 构建产物
+# ---- Qt 构建产物 ----
 build*/
 debug/
 release/
@@ -6,6 +6,7 @@ release/
 *.obj
 *.exe
 *.dll
+*.a
 Makefile
 Makefile.*
 .qmake.stash
@@ -13,9 +14,19 @@ moc_*
 qrc_*
 ui_*
 *.user
+*.pro.user
 
-# 运行时生成的数据（不要提交）
+# ---- 运行时生成的数据（含账号密码，不要提交）----
 data/
 backup_*/
 export_*.csv
 import_*.csv
+selftest.log
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

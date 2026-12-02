@@ -486,6 +486,68 @@ bool Repository::setEnabled(const QString& username, bool enabled) {
     return true;
 }
 
+// ---------------- 批量账号操作 ----------------
+// 逐个调用已在内存里改，最后统一写一次盘，避免 N 次文件 IO。
+int Repository::addAccounts(const std::vector<Account>& list) {
+    int added = 0;
+    for (const Account& a : list) {
+        if (a.username.trimmed().isEmpty() || findAccount(a.username)) continue;
+        m_accounts.push_back(a);
+        ++added;
+    }
+    if (added > 0 && m_autoSave) saveAccountsNow();
+    return added;
+}
+
+int Repository::removeAccounts(const QStringList& usernames) {
+    int removed = 0;
+    for (const QString& name : usernames) {
+        for (auto it = m_accounts.begin(); it != m_accounts.end(); ++it) {
+            if (it->username == name) {
+                m_accounts.erase(it);
+                ++removed;
+                break;
+            }
+        }
+    }
+    if (removed > 0 && m_autoSave) saveAccountsNow();
+    return removed;
+}
+
+int Repository::setEnabledBatch(const QStringList& usernames, bool enabled) {
+    int changed = 0;
+    for (const QString& name : usernames) {
+        if (Account* a = findAccount(name)) {
+            a->enabled = enabled;
+            ++changed;
+        }
+    }
+    if (changed > 0 && m_autoSave) saveAccountsNow();
+    return changed;
+}
+
+int Repository::resetPasswords(const QStringList& usernames, const QString& newPassword) {
+    int changed = 0;
+    for (const QString& name : usernames) {
+        if (Account* a = findAccount(name)) {
+            a->password = newPassword;
+            ++changed;
+        }
+    }
+    if (changed > 0 && m_autoSave) saveAccountsNow();
+    return changed;
+}
+
+int Repository::resetAllPasswords(const QString& newPassword) {
+    for (Account& a : m_accounts) a.password = newPassword;
+    if (!m_accounts.empty() && m_autoSave) saveAccountsNow();
+    return static_cast<int>(m_accounts.size());
+}
+
+void Repository::saveAccountsNow() {
+    saveAccounts();
+}
+
 // ---------------- 日志 ----------------
 void Repository::loadLogs() {
     m_logs.clear();
