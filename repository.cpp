@@ -772,6 +772,36 @@ bool Repository::importScoresCsv(const QString& filePath, QString* errMsg) {
     return true;
 }
 
+// ==================== 日志维护（供 C 的日志体系使用）====================
+void Repository::clearLogs() {
+    m_logs.clear();
+    // 直接用空表格覆盖 logs.csv（表头由 log() 在文件不存在时补写）
+    QFile f(path("logs.csv"));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        QTextStream ts(&f);
+        ts.setEncoding(QStringConverter::Utf8);
+        ts << "time,user,action\n";
+        f.close();
+    }
+}
+
+int Repository::clearLogsBefore(const QString& beforeTime) {
+    const int before = static_cast<int>(m_logs.size());
+    std::vector<LogRecord> kept;
+    kept.reserve(m_logs.size());
+    for (const LogRecord& r : m_logs) {
+        if (r.time >= beforeTime) kept.push_back(r);
+    }
+    m_logs = kept;
+
+    QStringList lines;
+    lines << "time,user,action";
+    for (const LogRecord& r : m_logs) lines << csvLine({r.time, r.user, r.action});
+    writeLines(path("logs.csv"), lines);
+
+    return before - static_cast<int>(m_logs.size());
+}
+
 bool Repository::exportStudentsCsv(const QString& filePath, const QString& className,
                                     QString* errMsg) {
     QDir dir = QFileInfo(filePath).absoluteDir();

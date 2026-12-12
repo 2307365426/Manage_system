@@ -95,6 +95,8 @@ public:
     std::vector<LogRecord> logsOf(const QString& user) const;                 // 按操作者
     std::vector<LogRecord> logsBetween(const QString& fromTime,
                                        const QString& toTime) const;          // 按时间段
+    void clearLogs();                                    // 清空全部日志并重写文件
+    int clearLogsBefore(const QString& beforeTime);      // 清理某时间之前的日志，返回删除条数
 
     // ==================== 批量导入 / 导出 / 备份 ====================
     // 导入：外部 CSV（支持 UTF-8 与 Excel 常见的本地编码，自动识别 BOM）

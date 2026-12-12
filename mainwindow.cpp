@@ -10,13 +10,16 @@
 #include <QVBoxLayout>
 
 #include "adminpage.h"
+#include "business.h"
+#include "logservice.h"
 #include "repository.h"
 #include "studentpage.h"
 #include "teacherpage.h"
 #include "uihelpers.h"
 
-MainWindow::MainWindow(Repository* repo, const Account& account, QWidget* parent)
-    : QMainWindow(parent), m_repo(repo), m_account(account) {
+MainWindow::MainWindow(Repository* repo, BusinessService* business, LogService* logs,
+                       const Account& account, QWidget* parent)
+    : QMainWindow(parent), m_repo(repo), m_business(business), m_logs(logs), m_account(account) {
     buildUi();
 }
 
@@ -73,13 +76,13 @@ void MainWindow::buildUi() {
     // ---------------- 角色页面 ----------------
     switch (m_account.role) {
         case Role::Student:
-            m_page = new StudentPage(m_repo, m_account, central);
+            m_page = new StudentPage(m_repo, m_business, m_account, central);
             break;
         case Role::Teacher:
-            m_page = new TeacherPage(m_repo, m_account, central);
+            m_page = new TeacherPage(m_repo, m_business, m_account, central);
             break;
         case Role::Admin:
-            m_page = new AdminPage(m_repo, m_account, central);
+            m_page = new AdminPage(m_repo, m_business, m_logs, m_account, central);
             break;
     }
     if (m_page) root->addWidget(m_page, 1);
@@ -103,7 +106,8 @@ void MainWindow::logout() {
                      QStringLiteral("注销"))) {
         return;
     }
-    m_repo->log(m_account.username, QStringLiteral("退出系统"));
+    if (m_logs) m_logs->recordLogout(m_account.username);
+    else m_repo->log(m_account.username, QStringLiteral("退出系统"));
     m_switchAccount = true;
     close();
 }
@@ -151,7 +155,8 @@ void MainWindow::changePassword() {
         ui::error(this, QStringLiteral("保存失败，请检查数据目录权限"));
         return;
     }
-    m_repo->log(m_account.username, QStringLiteral("修改登录密码"));
+    if (m_logs) m_logs->recordPasswordChange(m_account.username);
+    else m_repo->log(m_account.username, QStringLiteral("修改登录密码"));
     ui::info(this, QStringLiteral("密码修改成功，下次登录请使用新密码"));
 }
 

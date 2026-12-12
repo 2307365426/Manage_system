@@ -1,17 +1,24 @@
 #include "adminpage.h"
 
 #include <QAbstractItemView>
+#include <QComboBox>
 #include <QDateTime>
+#include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTextStream>
 #include <QVBoxLayout>
 
+#include "business.h"
+#include "chartdialog.h"
+#include "logservice.h"
 #include "repository.h"
 #include "uihelpers.h"
 
@@ -50,10 +57,26 @@ QString timestampedName(const QString& prefix, const QString& suffix) {
                                      suffix);
 }
 
+// 写 TXT（带 UTF-8 BOM，Windows 记事本不乱码）
+bool writeTextFile(const QString& path, const QStringList& lines, QString* error) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        if (error) *error = QStringLiteral("无法写入文件：%1").arg(path);
+        return false;
+    }
+    file.write("\xEF\xBB\xBF");
+    QTextStream stream(&file);
+    stream.setEncoding(QStringConverter::Utf8);
+    for (const QString& line : lines) stream << line << "\n";
+    file.close();
+    return true;
+}
+
 } // namespace
 
-AdminPage::AdminPage(Repository* repo, const Account& account, QWidget* parent)
-    : QWidget(parent), m_repo(repo), m_account(account) {
+AdminPage::AdminPage(Repository* repo, BusinessService* business, LogService* logs,
+                     const Account& account, QWidget* parent)
+    : QWidget(parent), m_repo(repo), m_business(business), m_logs(logs), m_account(account) {
     buildUi();
     refresh();
 }
@@ -239,7 +262,7 @@ QWidget* AdminPage::buildClassSubjectTab() {
 }
 
 // ============================================================
-//  操作日志（数据来自 A 的 Repository::logs）
+//  操作日志（日志记录在 A，检索/导出/清空在 C）
 // ============================================================
 QWidget* AdminPage::buildLogTab() {
     auto* page = new QWidget(this);
@@ -247,22 +270,77 @@ QWidget* AdminPage::buildLogTab() {
     layout->setContentsMargins(14, 14, 14, 14);
     layout->setSpacing(12);
 
-    auto* head = new QHBoxLayout();
-    auto* logHint = ui::hintLabel(
-        QStringLiteral("系统自动记录登录与各类操作；日志的采集规则与审计策略由业务层（C）统一完善。"),
-        page);
-    logHint->setWordWrap(false);
-    head->addWidget(logHint);
-    head->addStretch();
+    // 检索条件行
+    auto* filterRow = new QHBoxLayout();
+    filterRow->setSpacing(10);
+    filterRow->addWidget(ui::hintLabel(QStringLiteral("操作者"), page));
+    m_logOperator = new QComboBox(page);
+    m_logOperator->setMinimumWidth(140);
+    filterRow->addWidget(m_logOperator);
+
+    filterRow->addWidget(ui::hintLabel(QStringLiteral("关键字"), page));
+    m_logKeyword = new QLineEdit(page);
+    m_logKeyword->setPlaceholderText(QStringLiteral("如 登录 / 导出 / 成绩"));
+    m_logKeyword->setClearButtonEnabled(true);
+    m_logKeyword->setMinimumWidth(180);
+    filterRow->addWidget(m_logKeyword);
+
+    filterRow->addWidget(ui::hintLabel(QStringLiteral("起始"), page));
+    m_logFrom = new QLineEdit(page);
+    m_logFrom->setPlaceholderText(QStringLiteral("yyyy-MM-dd"));
+    m_logFrom->setMaximumWidth(120);
+    filterRow->addWidget(m_logFrom);
+
+    filterRow->addWidget(ui::hintLabel(QStringLiteral("结束"), page));
+    m_logTo = new QLineEdit(page);
+    m_logTo->setPlaceholderText(QStringLiteral("yyyy-MM-dd"));
+    m_logTo->setMaximumWidth(120);
+    filterRow->addWidget(m_logTo);
+
+    auto* searchButton = new QPushButton(QStringLiteral("查询"), page);
+    searchButton->setObjectName(QStringLiteral("Primary"));
+    filterRow->addWidget(searchButton);
+    auto* resetButton = new QPushButton(QStringLiteral("重置"), page);
+    filterRow->addWidget(resetButton);
+    filterRow->addStretch();
+    layout->addLayout(filterRow);
+
+    // 结果信息 + 操作按钮
+    auto* opRow = new QHBoxLayout();
+    opRow->setSpacing(10);
+    m_logInfo = ui::hintLabel(QString(), page);
+    m_logInfo->setWordWrap(false);
+    opRow->addWidget(m_logInfo);
+    opRow->addStretch();
+
     auto* refreshButton = new QPushButton(QStringLiteral("刷新"), page);
-    head->addWidget(refreshButton);
-    layout->addLayout(head);
+    auto* exportButton = new QPushButton(QStringLiteral("导出日志"), page);
+    auto* clearButton = new QPushButton(QStringLiteral("清空日志"), page);
+    clearButton->setObjectName(QStringLiteral("Danger"));
+    auto* clearOldButton = new QPushButton(QStringLiteral("清理 30 天前"), page);
+    opRow->addWidget(refreshButton);
+    opRow->addWidget(exportButton);
+    opRow->addWidget(clearOldButton);
+    opRow->addWidget(clearButton);
+    layout->addLayout(opRow);
 
     m_logTable = ui::createTable(
         {QStringLiteral("时间"), QStringLiteral("操作者"), QStringLiteral("操作内容")}, page);
     layout->addWidget(m_logTable, 1);
 
+    connect(searchButton, &QPushButton::clicked, this, &AdminPage::applyLogFilter);
     connect(refreshButton, &QPushButton::clicked, this, &AdminPage::reloadLogs);
+    connect(exportButton, &QPushButton::clicked, this, &AdminPage::exportLogs);
+    connect(clearButton, &QPushButton::clicked, this, &AdminPage::clearLogs);
+    connect(clearOldButton, &QPushButton::clicked, this, &AdminPage::clearOldLogs);
+    connect(resetButton, &QPushButton::clicked, this, [this]() {
+        m_logKeyword->clear();
+        m_logOperator->setCurrentIndex(0);
+        m_logFrom->clear();
+        m_logTo->clear();
+        reloadLogs();
+    });
+    connect(m_logKeyword, &QLineEdit::returnPressed, this, &AdminPage::applyLogFilter);
     return page;
 }
 
@@ -304,8 +382,15 @@ QWidget* AdminPage::buildDataTab() {
     connect(exportButtons.at(0), &QPushButton::clicked, this, &AdminPage::exportStudents);
     connect(exportButtons.at(1), &QPushButton::clicked, this, &AdminPage::exportScores);
 
+    QList<QPushButton*> extraButtons;
+    opLayout->addLayout(makeButtonRow({QStringLiteral("导出统计报表(TXT)"),
+                                       QStringLiteral("数据可视化图表")},
+                                      &extraButtons, opCard));
+    connect(extraButtons.at(0), &QPushButton::clicked, this, &AdminPage::exportStatsTxt);
+    connect(extraButtons.at(1), &QPushButton::clicked, this, &AdminPage::showCharts);
+
     opLayout->addWidget(ui::hintLabel(
-        QStringLiteral("导入文件格式为 CSV：学生 → 学号,姓名,性别,年级,班级,联系方式；"
+        QStringLiteral("导入文件格式为 CSV / TXT：学生 → 学号,姓名,性别,年级,班级,联系方式；"
                        "成绩 → 学号,科目,成绩。备份与还原会复制整个 data 目录。"),
         opCard));
     layout->addWidget(opCard);
@@ -423,12 +508,129 @@ void AdminPage::reloadSubjects() {
 }
 
 void AdminPage::reloadLogs() {
-    ui::clearTable(m_logTable);
-    const std::vector<LogRecord>& logs = m_repo->logs();
-    // 最新的记录排在最前面，方便管理员查看
-    for (auto it = logs.rbegin(); it != logs.rend(); ++it) {
-        ui::appendRow(m_logTable, {it->time, it->user, it->action});
+    reloadLogOperators();
+    applyLogFilter();
+}
+
+void AdminPage::reloadLogOperators() {
+    if (!m_logOperator) return;
+    const QString current = m_logOperator->currentText();
+    m_logOperator->blockSignals(true);
+    m_logOperator->clear();
+    m_logOperator->addItem(QStringLiteral("全部操作者"));
+    if (m_logs) {
+        for (const QString& op : m_logs->operators()) m_logOperator->addItem(op);
     }
+    const int index = m_logOperator->findText(current);
+    m_logOperator->setCurrentIndex(index >= 0 ? index : 0);
+    m_logOperator->blockSignals(false);
+}
+
+void AdminPage::applyLogFilter() {
+    if (!m_logs) return;
+
+    const QString user = (m_logOperator && m_logOperator->currentIndex() > 0)
+                             ? m_logOperator->currentText()
+                             : QString();
+    const QString keyword = m_logKeyword ? m_logKeyword->text().trimmed() : QString();
+    // 日期只填了前半段也能匹配：'2026-12-01' <= '2026-12-01 10:00:00'
+    const QString from = m_logFrom ? m_logFrom->text().trimmed() : QString();
+    const QString to = m_logTo ? m_logTo->text().trimmed() : QString();
+    const QString toEnd = to.isEmpty() ? QString() : to + QStringLiteral(" 23:59:59");
+
+    if (!from.isEmpty() && !to.isEmpty() && from > to) {
+        ui::warn(this, QStringLiteral("起始日期不能晚于结束日期"));
+        return;
+    }
+
+    const std::vector<LogRecord> records = m_logs->search(user, keyword, from, toEnd);
+
+    ui::clearTable(m_logTable);
+    for (const LogRecord& r : records) {
+        ui::appendRow(m_logTable, {r.time, r.user, r.action});
+    }
+
+    m_logInfo->setText(QStringLiteral("共 %1 条记录（全库 %2 条）")
+                           .arg(records.size())
+                           .arg(m_logs->count()));
+}
+
+void AdminPage::exportLogs() {
+    if (!m_logs) return;
+
+    const QString user = (m_logOperator && m_logOperator->currentIndex() > 0)
+                             ? m_logOperator->currentText()
+                             : QString();
+    const QString keyword = m_logKeyword ? m_logKeyword->text().trimmed() : QString();
+    const QString from = m_logFrom ? m_logFrom->text().trimmed() : QString();
+    const QString to = m_logTo ? m_logTo->text().trimmed() : QString();
+    const QString toEnd = to.isEmpty() ? QString() : to + QStringLiteral(" 23:59:59");
+    const std::vector<LogRecord> records = m_logs->search(user, keyword, from, toEnd);
+
+    if (records.empty()) {
+        ui::warn(this, QStringLiteral("当前条件下没有可导出的日志"));
+        return;
+    }
+
+    const QString file = QFileDialog::getSaveFileName(
+        this, QStringLiteral("导出操作日志"),
+        timestampedName(QStringLiteral("操作日志_%1条").arg(records.size()),
+                        QStringLiteral("txt")),
+        QStringLiteral("TXT 文件 (*.txt)"));
+    if (file.isEmpty()) return;
+
+    QString error;
+    if (!m_logs->exportTo(file, records, &error)) {
+        ui::error(this, error);
+        return;
+    }
+    m_logs->record(m_account.username, QStringLiteral("导出"),
+                   QStringLiteral("导出操作日志 %1 条到 %2").arg(records.size()).arg(file));
+    reloadLogs();
+    ui::info(this, QStringLiteral("已导出 %1 条日志：\n%2").arg(records.size()).arg(file));
+}
+
+void AdminPage::clearLogs() {
+    if (!m_logs) return;
+    if (!m_logs->canClear(m_account)) {
+        ui::warn(this, QStringLiteral("只有超级管理员可以清空日志"));
+        return;
+    }
+    if (!ui::confirm(this,
+                     QStringLiteral("将清空全部 %1 条操作日志，且不可恢复。\n"
+                                    "清空动作本身会留下一条审计记录，确定继续？")
+                         .arg(m_logs->count()),
+                     QStringLiteral("清空"))) {
+        return;
+    }
+    QString error;
+    if (!m_logs->clearAll(m_account, &error)) {
+        ui::error(this, error);
+        return;
+    }
+    reloadLogs();
+    ui::info(this, QStringLiteral("日志已清空"));
+}
+
+void AdminPage::clearOldLogs() {
+    if (!m_logs) return;
+    if (!m_logs->canClear(m_account)) {
+        ui::warn(this, QStringLiteral("只有超级管理员可以清理日志"));
+        return;
+    }
+    const QString before = QDateTime::currentDateTime().addDays(-30)
+                               .toString(QStringLiteral("yyyy-MM-dd"));
+    if (!ui::confirm(this, QStringLiteral("将删除 %1 之前的全部日志，确定继续？").arg(before),
+                     QStringLiteral("清理"))) {
+        return;
+    }
+    QString error;
+    if (!m_logs->clearBefore(m_account, before, &error)) {
+        ui::error(this, error);
+        return;
+    }
+    reloadLogs();
+    ui::info(this, QStringLiteral("%1 之前的日志已清理").arg(before));
 }
 
 void AdminPage::updateDataInfo() {
@@ -1041,4 +1243,89 @@ void AdminPage::exportScores() {
     }
     m_repo->log(m_account.username, QStringLiteral("导出全部成绩"));
     ui::info(this, message + QStringLiteral("\n文件：") + path);
+}
+
+// ============================================================
+//  统计报表 TXT 导出 + 数据可视化（C）
+// ============================================================
+void AdminPage::exportStatsTxt() {
+    if (!m_business) return;
+
+    QStringList classNames;
+    for (const ClassRoom& c : m_repo->classes()) classNames << c.name;
+    if (classNames.isEmpty()) {
+        ui::warn(this, QStringLiteral("系统还没有班级数据"));
+        return;
+    }
+
+    const QString file = QFileDialog::getSaveFileName(
+        this, QStringLiteral("导出班级统计报表"),
+        timestampedName(QStringLiteral("班级统计报表_全部"), QStringLiteral("txt")),
+        QStringLiteral("TXT 文件 (*.txt)"));
+    if (file.isEmpty()) return;
+
+    QStringList lines;
+    lines << QStringLiteral("========================================");
+    lines << QStringLiteral("            班级统计报表");
+    lines << QStringLiteral("========================================");
+    lines << QStringLiteral("导出时间：%1")
+                 .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"));
+    lines << QStringLiteral("导出人：%1").arg(m_account.username);
+
+    auto pad = [](const QString& s, int w) { return s.leftJustified(w, QChar(' ')); };
+
+    for (const QString& className : classNames) {
+        const ClassSummary summary = m_business->classSummary(className);
+        lines << QString();
+        lines << QStringLiteral("【%1】").arg(className);
+        lines << QStringLiteral("人数 %1　平均分 %2　最高总分 %3　最低总分 %4　整体及格率 %5%")
+                     .arg(summary.studentCount)
+                     .arg(QString::number(summary.classAverage, 'f', 2))
+                     .arg(QString::number(summary.maxTotal, 'f', 1))
+                     .arg(QString::number(summary.minTotal, 'f', 1))
+                     .arg(QString::number(summary.overallPassRate, 'f', 1));
+        lines << pad(QStringLiteral("科目"), 12) + pad(QStringLiteral("平均分"), 10) +
+                     pad(QStringLiteral("最高分"), 10) + pad(QStringLiteral("最低分"), 10) +
+                     pad(QStringLiteral("及格人数"), 12) + pad(QStringLiteral("不及格"), 10) +
+                     QStringLiteral("及格率");
+        for (const CourseStat& c : summary.courses) {
+            lines << pad(c.subject, 12) + pad(QString::number(c.average, 'f', 2), 10) +
+                         pad(QString::number(c.maxScore, 'f', 1), 10) +
+                         pad(QString::number(c.minScore, 'f', 1), 10) +
+                         pad(QString::number(c.passCount), 12) +
+                         pad(QString::number(c.failCount), 10) +
+                         QStringLiteral("%1%").arg(QString::number(c.passRate, 'f', 1));
+        }
+    }
+    lines << QStringLiteral("========================================");
+
+    QString error;
+    if (!writeTextFile(file, lines, &error)) {
+        ui::error(this, error);
+        return;
+    }
+    m_repo->log(m_account.username, QStringLiteral("导出班级统计报表 %1").arg(file));
+    ui::info(this, QStringLiteral("统计报表已导出：\n%1").arg(file));
+}
+
+void AdminPage::showCharts() {
+    if (!m_business) return;
+    if (m_repo->classes().empty()) {
+        ui::warn(this, QStringLiteral("系统还没有班级数据"));
+        return;
+    }
+
+    // 选择要查看的班级
+    QStringList classNames;
+    for (const ClassRoom& c : m_repo->classes()) classNames << c.name;
+
+    ui::FormDialog dialog(QStringLiteral("数据可视化统计"), this);
+    dialog.addCombo(QStringLiteral("班级"), classNames, 0);
+    dialog.setHint(QStringLiteral("查看该班级的成绩分布饼图、分数段柱状图与各科平均分。"));
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    const QString className = classNames.value(dialog.comboIndex(0));
+    ChartDialog chart(m_repo, m_business, className, this);
+    m_repo->log(m_account.username, QStringLiteral("查看数据图表（%1）").arg(className));
+    chart.exec();
 }

@@ -192,8 +192,7 @@ bool LoginDialog::attemptLogin(const QString& username, const QString& password,
 
     m_account = *account;
 
-    // 记录登录日志（TODO(C)：日志体系由业务层统一完善）
-    m_repo->log(username, QStringLiteral("登录系统"));
+    // 登录日志由 LogService 在 main.cpp 中统一记录（避免重复记两条）
 
     // 记住上次登录的账号，下次自动填充
     QSettings settings;

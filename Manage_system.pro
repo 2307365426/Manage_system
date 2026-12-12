@@ -1,11 +1,12 @@
-QT += widgets
+QT += widgets charts
 
 CONFIG += c++17
 
-# 说明（B 同学的改动）：
-#   1. 界面全部用代码构建，不再使用 mainwindow.ui，避免多人协作时的冲突；
-#   2. 去掉了 TRANSLATIONS / lrelease / embed_translations —— 工程路径含中文时
-#      qmake 生成的 qrc 会被 rcc 判为编码错误，且当前界面本身就是中文，无需翻译。
+# 说明：
+#   B：界面全部用代码构建，不使用 mainwindow.ui；去掉 TRANSLATIONS / lrelease，
+#      工程路径含中文时 rcc 会把生成的 qrc 判为编码错误。
+#   C：新增 business.*（业务层）与 logservice.*（日志体系），并启用 charts 模块
+#      用于“数据可视化统计分析”（饼图 / 柱状图）。
 
 SOURCES += \
     main.cpp \
@@ -15,7 +16,10 @@ SOURCES += \
     teacherpage.cpp \
     adminpage.cpp \
     uihelpers.cpp \
-    repository.cpp
+    repository.cpp \
+    business.cpp \
+    logservice.cpp \
+    chartdialog.cpp
 
 HEADERS += \
     mainwindow.h \
@@ -25,7 +29,10 @@ HEADERS += \
     adminpage.h \
     uihelpers.h \
     model.h \
-    repository.h
+    repository.h \
+    business.h \
+    logservice.h \
+    chartdialog.h
 
 # 默认规则（部署用）
 qnx: target.path = /tmp/$${TARGET}/bin

@@ -2,23 +2,28 @@
 #define ADMINPAGE_H
 
 // ============================================================
-//  B 同学：超级管理员主界面
+//  超级管理员主界面
 //  五个标签页：账号管理 / 学生管理 / 班级与科目 / 操作日志 / 数据与备份
-//  全部通过 A 的 Repository 接口读写；权限策略与统计由 C 的业务层负责。
+//  数据读写走 A 的 Repository，统计与日志检索清空走 C 的业务层 / 日志体系。
 // ============================================================
 
 #include <QWidget>
 
 #include "model.h"
 
+class QComboBox;
 class QLabel;
+class QLineEdit;
 class QTableWidget;
 class Repository;
+class BusinessService;
+class LogService;
 
 class AdminPage : public QWidget {
     Q_OBJECT
 public:
-    AdminPage(Repository* repo, const Account& account, QWidget* parent = nullptr);
+    AdminPage(Repository* repo, BusinessService* business, LogService* logs,
+              const Account& account, QWidget* parent = nullptr);
 
     void refresh();
 
@@ -69,15 +74,26 @@ private:
     void addSubject();
     void removeSubject();
 
-    // ---- 数据 ----
+    // ---- 日志体系（C）----
+    void applyLogFilter();
+    void exportLogs();
+    void clearLogs();
+    void clearOldLogs();
+    void reloadLogOperators();
+
+    // ---- 数据 / 图表 ----
     void backup();
     void restore();
     void importStudents();
     void importScores();
     void exportStudents();
     void exportScores();
+    void exportStatsTxt();
+    void showCharts();
 
     Repository* m_repo = nullptr;
+    BusinessService* m_business = nullptr;
+    LogService* m_logs = nullptr;
     Account m_account;
 
     QTableWidget* m_accountTable = nullptr;
@@ -87,6 +103,12 @@ private:
     QTableWidget* m_logTable = nullptr;
     QLabel* m_dataInfo = nullptr;
     QLabel* m_accountSummary = nullptr;              // 账号页顶部：共 N 个 / 已勾选 N 个
+
+    QLineEdit* m_logKeyword = nullptr;
+    QComboBox* m_logOperator = nullptr;
+    QLineEdit* m_logFrom = nullptr;
+    QLineEdit* m_logTo = nullptr;
+    QLabel* m_logInfo = nullptr;
 };
 
 #endif // ADMINPAGE_H
